@@ -1,0 +1,16 @@
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Old local state file (state now lives in Neon)
+data/
+
+# Vercel CLI
+.vercel/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/

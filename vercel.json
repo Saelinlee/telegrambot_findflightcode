@@ -1,0 +1,10 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "regions": ["sin1"],
+  "functions": {
+    "app.py": {
+      "maxDuration": 30,
+      "excludeFiles": "{test_aeroapi.py,bot_admin.py,schema.sql,README.md,DEPLOY.md,data/**}"
+    }
+  }
+}
