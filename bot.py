@@ -36,13 +36,23 @@ HOME_TZ = ZoneInfo(config.HOME_TIMEZONE)
 CACHE_TTL_SEC = 10 * 60
 MAX_CANDIDATES = 8
 
-HELP = (
-    "Send or forward a message with a flight number or a place:\n"
+WELCOME = (  # sent once, after the invite link
+    "Hi ToonEe, send me a flight number or where you're flying:\n"
+    "• <code>160</code> or <code>TR160</code>\n"
+    "• <code>Kunming</code> or <code>KMG</code>\n"
+    "Even a country name works!\n\n"
+    "So where are you flying today?"
+)
+HELP = (  # /help and messages the bot can't read
+    "Send or forward a message with a flight number or where you're flying:\n"
     "• <code>160</code> or <code>TR160</code>\n"
     "• <code>Kunming</code> or <code>KMG</code>\n"
     "• <code>today i fly to Kunming</code>\n"
     "• <code>China</code> → pick the city\n"
     "• add <code>tomorrow</code> for tomorrow\n\n"
+    "Pick a flight to see its status and the return flight to Singapore.\n"
+    "🔄 Refresh and 📍 Live location work once every 5 minutes.\n"
+    "/usage shows today's lookups.\n\n"
     "All times are local to each airport."
 )
 MSG_DAILY = "Daily lookup limit reached. It resets at midnight (Singapore time)."
@@ -149,7 +159,7 @@ class FlightBot:
                 log.info("Authorized chat %s", chat_id)
             else:
                 return  # no invite code: stay silent
-        await update.message.reply_text(HELP, parse_mode=ParseMode.HTML)
+        await update.message.reply_text(WELCOME, parse_mode=ParseMode.HTML)
 
     async def cmd_help(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if await self._allowed(update):
