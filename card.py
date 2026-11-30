@@ -150,10 +150,12 @@ def card_buttons(fa_flight_id: str) -> InlineKeyboardMarkup:
     ]])
 
 
-def city_buttons(city_keys: list[str], days_ahead: int, per_row: int = 3) -> InlineKeyboardMarkup:
+def city_buttons(city_keys: list[str], days_ahead: int, period: str | None = None,
+                 per_row: int = 3) -> InlineKeyboardMarkup:
     """City picker for a country. No paid lookup happens until a city is tapped."""
     buttons = [InlineKeyboardButton(k.upper() if len(k) == 3 else k.title(),
-                                    callback_data=f"c:{days_ahead}:{k}") for k in city_keys]
+                                    callback_data=f"c:{days_ahead}:{period or '-'}:{k}")
+               for k in city_keys]
     return InlineKeyboardMarkup([buttons[i:i + per_row] for i in range(0, len(buttons), per_row)])
 
 

@@ -152,7 +152,32 @@ def city_label(key: str) -> str:
 
 
 _TOMORROW_WORDS = {"tomorrow", "tmr", "tmrw", "tomoro"}
-_DAY_WORDS = _TOMORROW_WORDS | {"today", "tonight", "now"}
+
+# Time-of-day words -> period. The hour ranges live in bot.py (PERIOD_HOURS).
+_PERIOD_WORDS = {
+    "morning": {"morning", "mornin", "dawn", "sunrise", "breakfast", "early"},
+    "day": {"afternoon", "arvo", "noon", "midday", "lunch", "evening"},
+    "night": {"night", "nite", "tonight", "over night", "overnight", "midnight", "redeye"},
+}
+_LATE_PHRASES = re.compile(r"\b(?:too late|late flight|late one|late tonight)\b")
+_FILLER = {"too", "late", "this", "the", "in", "a"}
+
+_DAY_WORDS = (_TOMORROW_WORDS | {"today", "now"} | _FILLER
+              | set().union(*_PERIOD_WORDS.values()))
+
+
+def _period(words: list[str], low: str) -> str | None:
+    """morning / day / night, or None when there is no signal (or it is contradictory)."""
+    present = set(words) | ({"redeye"} if "red eye" in low else set())
+    found = {p for p, ws in _PERIOD_WORDS.items() if present & ws}
+    # "early" alone means morning, but "early evening" is evening
+    if len(found) > 1 and "early" in present:
+        found = {p for p, ws in _PERIOD_WORDS.items() if (present - {"early"}) & ws}
+    if not found and _LATE_PHRASES.search(low):
+        found = {"night"}
+    return found.pop() if len(found) == 1 else None
+# Airport codes that are also ordinary English words ("I can", "per day", "dad")
+_ENGLISH_WORD_CODES = {"can", "per", "sub", "pen", "sin", "dad", "han", "tao", "lop"}
 _TO_BEFORE = re.compile(r"(?:\bto|\bfor|->|→)\s*$")
 
 
@@ -164,6 +189,7 @@ class Query:
     airports: list = field(default_factory=list)
     cities: list = field(default_factory=list)   # city keys, for kind == "country"
     label: str = ""
+    period: str | None = None      # "morning" | "day" | "night" | None (all day)
 
 
 def _flight(prefix: str, number: str, days: int) -> Query:
@@ -173,8 +199,9 @@ def _flight(prefix: str, number: str, days: int) -> Query:
     return Query("flight", days, ident=f"TGW{number}", label=f"TR{number}")
 
 
-def destination_query(key: str, days: int) -> Query:
-    return Query("destination", days, airports=CITY_BY_KEY[key], label=city_label(key))
+def destination_query(key: str, days: int, period: str | None = None) -> Query:
+    return Query("destination", days, airports=CITY_BY_KEY[key], label=city_label(key),
+                 period=period)
 
 
 def _find_city(raw: str, low: str, core: list[str]) -> str | None:
@@ -182,11 +209,14 @@ def _find_city(raw: str, low: str, core: list[str]) -> str | None:
     hits = []  # (position, key, follows "to")
     for name, key in _NAME_TO_KEY.items():
         if len(name) == 3 and name.isalpha():
-            # IATA code: only when it is the whole message or written in capitals,
-            # so ordinary words like "can" or "per" are not read as airports.
+            # IATA code: lowercase inside a sentence counts too ("going bkk"), except codes
+            # that are everyday English words, which must be capitals or the whole message.
             if core == [name]:
                 return key
-            pattern, text = rf"\b{name.upper()}\b", raw
+            if name in _ENGLISH_WORD_CODES:
+                pattern, text = rf"\b{name.upper()}\b", raw
+            else:
+                pattern, text = rf"\b{name}\b", low
         else:
             pattern, text = rf"\b{re.escape(name)}\b", low
         for m in re.finditer(pattern, text):
@@ -217,6 +247,12 @@ def parse(text: str) -> Query:
     words = re.findall(r"[a-z0-9']+", low)
     days = 1 if set(words) & _TOMORROW_WORDS else 0
     core = [w for w in words if w not in _DAY_WORDS]
+    q = _parse(raw, low, words, days, core)
+    q.period = _period(words, low)
+    return q
+
+
+def _parse(raw: str, low: str, words: list[str], days: int, core: list[str]) -> Query:
 
     # 1. Flight number with an airline prefix, anywhere: "tr160", "TR 160", "SQ8534"
     m = re.search(r"\b(tr|tgw|sq)\s?-?(\d{1,4})\b", low)

@@ -33,6 +33,12 @@ from storage import Storage
 log = logging.getLogger("flightbot")
 
 HOME_TZ = ZoneInfo(config.HOME_TIMEZONE)
+
+# Departure-time windows in local time at the departure airport, as (from, to) hours of the
+# chosen day; 27 means 3am the next day. Gaps (10-12, 20-21) are intentional; if no flight
+# falls inside a window, the bot says so and shows every flight instead.
+PERIOD_HOURS = {"morning": (3, 10), "day": (12, 20), "night": (21, 27)}
+PERIOD_NAME = {"morning": "morning", "day": "afternoon/evening", "night": "night"}
 CACHE_TTL_SEC = 10 * 60
 MAX_CANDIDATES = 8
 
@@ -49,7 +55,8 @@ HELP = (  # /help and messages the bot can't read
     "• <code>Kunming</code> or <code>KMG</code>\n"
     "• <code>today i fly to Kunming</code>\n"
     "• <code>China</code> → pick the city\n"
-    "• add <code>tomorrow</code> for tomorrow\n\n"
+    "• add <code>tomorrow</code> for tomorrow\n"
+    "• add <code>morning</code>, <code>afternoon</code> or <code>tonight</code> to narrow it down\n\n"
     "Pick a flight to see its status and the return flight to Singapore.\n"
     "🔄 Refresh and 📍 Live location work once every 5 minutes.\n"
     "/usage shows today's lookups.\n\n"
@@ -95,6 +102,27 @@ class FlightBot:
         if not dep:
             return None
         return dep.astimezone(card.tz_of(f.get("origin") or {}, config.HOME_TIMEZONE)).date()
+
+    @staticmethod
+    def _in_period(f: dict, period: str, day) -> bool:
+        """Does the flight leave inside the period window of `day`, in departure-airport time?"""
+        dep = card.parse_iso(f.get("scheduled_out") or f.get("scheduled_off"))
+        if not dep:
+            return False
+        tz = card.tz_of(f.get("origin") or {}, config.HOME_TIMEZONE)
+        midnight = datetime.combine(day, datetime.min.time(), tz)
+        start_h, end_h = PERIOD_HOURS[period]
+        return midnight + timedelta(hours=start_h) <= dep < midnight + timedelta(hours=end_h)
+
+    def _apply_period(self, flights: list[dict], q, day, what: str, day_text: str):
+        """Keep flights in the asked time window. Returns (flights, note); the note explains
+        a fallback to all flights when none match."""
+        if not q.period:
+            return flights, ""
+        matched = [f for f in flights if self._in_period(f, q.period, day)]
+        if matched:
+            return matched, ""
+        return flights, f"No {PERIOD_NAME[q.period]} {what} {day_text}, so here are all of them."
 
     async def _send_card(self, message, f: dict, title: str = "") -> None:
         await self._remember(f)
@@ -182,7 +210,7 @@ class FlightBot:
             return
         if q.kind == "country":
             await msg.reply_text(f"Which city in {q.label}?",
-                                 reply_markup=card.city_buttons(q.cities, q.days_ahead))
+                                 reply_markup=card.city_buttons(q.cities, q.days_ahead, q.period))
             return
         await self._run_query(msg, q)
 
@@ -222,42 +250,59 @@ class FlightBot:
         before = [f for f in scoot if dep(f) <= now][-1:]   # most recent scheduled departure
         after = [f for f in scoot if dep(f) > now][:1]      # next scheduled departure
 
-        if q.days_ahead == 0:
-            picks = before + after
-            header = f"{q.label} — closest to now:"
+        in_window = [f for f in scoot if q.period and self._in_period(f, q.period, day)]
+        note = ""
+        if in_window:                                   # "160 tonight"
+            picks = in_window
+            header = f"{q.label} {day_text} ({PERIOD_NAME[q.period]}):"
         else:
-            picks = [f for f in scoot if self._local_departure_date(f) == day]
-            header = f"{q.label} {day_text}:"
-            if not picks:
-                picks, header = after, f"No {q.label} {day_text}. Next one:"
+            if q.period:
+                note = f"No {q.label} in the {PERIOD_NAME[q.period]} {day_text}."
+            if q.days_ahead == 0:
+                picks = before + after
+                header = f"{q.label} — closest to now:"
+            else:
+                picks = [f for f in scoot if self._local_departure_date(f) == day]
+                header = f"{q.label} {day_text}:"
+                if not picks:
+                    picks, header = after, f"No {q.label} {day_text}. Next one:"
 
         if not picks:
-            await message.reply_text(f"No upcoming or recent {q.label} found.")
+            await message.reply_text(note or f"No upcoming or recent {q.label} found.")
         elif len(picks) == 1 and not header.startswith("No "):
+            if note:
+                await message.reply_text(note)
             await self._send_card(message, picks[0])
             await self._send_return(message, picks[0])
         else:
-            await self._send_choices(message, picks, header, same_flight=True)
+            await self._send_choices(message, picks, (note + "\n" if note else "") + header,
+                                     same_flight=True)
 
     async def _search_destination(self, message, q, day, day_text: str) -> None:
         start = datetime.combine(day, datetime.min.time(), HOME_TZ)
-        end = start + timedelta(hours=28)  # late-night arrivals just after midnight
+        # late-night arrivals just after midnight; more for night departures (e.g. 2am to India)
+        end = start + timedelta(hours=34 if q.period == "night" else 28)
         iso = lambda dt: dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         found: dict[str, dict] = {}
         for airport in q.airports:
             for f in await self.api.arrivals_to(airport, iso(start), iso(end)):
                 found[f["fa_flight_id"]] = f
-        flights = sorted(found.values(), key=lambda f: f.get("scheduled_in") or "")
+        flights = sorted(found.values(),
+                         key=lambda f: f.get("scheduled_out") or f.get("scheduled_in") or "")
+        flights, note = self._apply_period(flights, q, day, f"flights to {q.label}", day_text)
+        kind = f"{PERIOD_NAME[q.period]} " if q.period and not note else ""
         if not flights:
             await message.reply_text(
                 f"No upcoming Scoot flights to {q.label} {day_text}.\n"
                 "Flights that have already landed aren't shown.")
         elif len(flights) == 1:
+            if note:
+                await message.reply_text(note)
             await self._send_card(message, flights[0])
             await self._send_return(message, flights[0])
         else:
-            await self._send_choices(message, flights,
-                                     f"Scoot flights to {q.label} {day_text} — pick one:")
+            header = f"Scoot {kind}flights to {q.label} {day_text} — pick one:"
+            await self._send_choices(message, flights, (note + "\n" if note else "") + header)
 
     # ---------- buttons ----------
     async def on_button(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -307,12 +352,12 @@ class FlightBot:
 
     async def _pick_city(self, query, data: str) -> None:
         """Button from a country list. data = "<days_ahead>:<city key>"."""
-        days, _, key = data.partition(":")
+        days, period, key = (data.split(":", 2) + ["", ""])[:3]
         if key not in CITY_BY_KEY:
             await query.answer()
             return
         await query.answer()
-        q = destination_query(key, int(days or 0))
+        q = destination_query(key, int(days or 0), period if period in PERIOD_HOURS else None)
         await query.edit_message_text(f"Searching Scoot flights to {q.label}…")
         await self._run_query(query.message, q)
 
