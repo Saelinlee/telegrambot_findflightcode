@@ -36,7 +36,8 @@ def telegram(method: str, **payload) -> dict:
 
 def cmd_secrets() -> None:
     print("Add these to .env and to Vercel (Settings > Environment Variables):\n")
-    print(f"INVITE_CODE={secrets.token_urlsafe(18)}")
+    print(f"INVITE_CODE={secrets.token_urlsafe(6)}")  # 8 random characters
+    print("  (or choose your own: 6+ letters/numbers/_/-, random — not a word or name)")
     print(f"WEBHOOK_SECRET={secrets.token_urlsafe(48)}")
 
 

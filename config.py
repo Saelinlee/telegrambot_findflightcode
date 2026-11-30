@@ -59,8 +59,8 @@ def problems(webhook: bool) -> list[str]:
     for name, value in required:
         if not value or value.startswith(("paste-", "pick-")):
             issues.append(f"{name} is not set")
-    if INVITE_CODE and not (16 <= len(INVITE_CODE) <= 64 and _SAFE.fullmatch(INVITE_CODE)):
-        issues.append("INVITE_CODE must be 16-64 characters: letters, numbers, _ or - "
+    if INVITE_CODE and not (6 <= len(INVITE_CODE) <= 64 and _SAFE.fullmatch(INVITE_CODE)):
+        issues.append("INVITE_CODE must be 6-64 characters: letters, numbers, _ or - "
                       "(run: python bot_admin.py secrets)")
     if webhook and WEBHOOK_SECRET and not (32 <= len(WEBHOOK_SECRET) <= 256 and _SAFE.fullmatch(WEBHOOK_SECRET)):
         issues.append("WEBHOOK_SECRET must be 32-256 characters: letters, numbers, _ or - "
