@@ -2,7 +2,7 @@
 
 Routes
   POST /api/telegram   Telegram updates (rejected unless the secret header matches)
-  GET  /               health check, returns {"ok": true}
+  GET  /               health check: {"ok": true, "configured": true/false}
 
 Security
   - Every request must carry Telegram's X-Telegram-Bot-Api-Secret-Token header with
@@ -60,13 +60,20 @@ app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
 
 @app.get("/")
 async def health() -> dict:
-    return {"ok": True}
+    # "configured" is only true/false: it never reveals which setting is missing.
+    return {"ok": True, "configured": not _problems}
 
 
 @app.post("/api/telegram")
 async def telegram_webhook(request: Request) -> Response:
     sent = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
-    if _problems or not hmac.compare_digest(sent.encode(), config.WEBHOOK_SECRET.encode()):
+    if _problems:
+        log.warning("Rejected update: settings problem (%s)", "; ".join(_problems))
+        return Response(status_code=403)
+    if not hmac.compare_digest(sent.encode(), config.WEBHOOK_SECRET.encode()):
+        log.warning("Rejected update: secret header %s. WEBHOOK_SECRET on Vercel must equal the "
+                    "one in .env used for set-webhook (then redeploy).",
+                    "missing" if not sent else "does not match")
         return Response(status_code=403)
 
     try:
