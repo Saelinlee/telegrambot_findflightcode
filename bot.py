@@ -124,9 +124,9 @@ class FlightBot:
             return matched, ""
         return flights, f"No {PERIOD_NAME[q.period]} {what} {day_text}, so here are all of them."
 
-    async def _send_card(self, message, f: dict, title: str = "") -> None:
+    async def _send_card(self, message, f: dict) -> None:
         await self._remember(f)
-        await message.reply_text(title + card.flight_card(f, config.HOME_TIMEZONE),
+        await message.reply_text(card.flight_card(f, config.HOME_TIMEZONE),
                                  parse_mode=ParseMode.HTML,
                                  reply_markup=card.card_buttons(f))
 
@@ -157,8 +157,7 @@ class FlightBot:
                         and (x.get("destination") or {}).get("code_iata") == origin
                         and self._dep(x) and lands and self._dep(x) >= lands]
                 if back:
-                    await self._send_card(message, min(back, key=self._dep),
-                                          title="↩️ <b>Return flight</b>\n")
+                    await self._send_card(message, min(back, key=self._dep))
                     return
             await message.reply_text(f"No return flight found for {f.get('ident_iata') or f.get('ident')}.")
         except LimitReached:

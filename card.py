@@ -115,6 +115,8 @@ def flight_card(f: dict, home_tz_name: str, now: datetime | None = None) -> str:
     ident = escape(f.get("ident_iata") or f.get("ident") or "?")
     o_city = escape(o.get("city") or o.get("code_iata") or "?")
     d_city = escape(d.get("city") or d.get("code_iata") or "?")
+    # Flights back to Singapore get ↩️; the header is otherwise identical, and it survives Refresh.
+    icon = "↩️" if d.get("code_iata") == "SIN" else "✈️"
 
     def where(ap: dict, terminal: str | None) -> str:
         code = escape(ap.get("code_iata") or ap.get("code") or "")
@@ -150,7 +152,7 @@ def flight_card(f: dict, home_tz_name: str, now: datetime | None = None) -> str:
 
     now = now or datetime.now(timezone.utc)
     parts = [
-        f"✈️ <b>{ident}</b>  {o_city} → {d_city}",
+        f"{icon} <b>{ident}</b>  {o_city} → {d_city}",
         f"<pre>{body}</pre>",
         _tz_note(f, home_tz, "Singapore"),
         f"<i>Updated {day_text(now, home_tz)} {hhmm(now, home_tz)} SGT</i>",
