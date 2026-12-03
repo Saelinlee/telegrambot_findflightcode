@@ -75,27 +75,9 @@ def day_text(dt: datetime, tz: ZoneInfo) -> str:
     return f"{local:%a} {local.day} {local:%b}"
 
 
-def _shown_time(f: dict, kind: str) -> datetime | None:
-    """Best known time: actual, else estimate, else scheduled."""
-    alt = "off" if kind == "out" else "on"
-    return (_first(f, f"actual_{kind}", f"actual_{alt}")
-            or _first(f, f"estimated_{kind}", f"estimated_{alt}")
-            or _first(f, f"scheduled_{kind}", f"scheduled_{alt}"))
-
-
-def _date_line(f: dict, otz: ZoneInfo, dtz: ZoneInfo) -> str:
-    """"📅 Wed 3 Dec", or "📅 Wed 3 Dec → Thu 4 Dec" when it lands on another local date."""
-    dep, arr = _shown_time(f, "out"), _shown_time(f, "in")
-    if not dep:
-        return ""
-    line = "📅 " + day_text(dep, otz)
-    if arr and arr.astimezone(dtz).date() != dep.astimezone(otz).date():
-        line += " → " + day_text(arr, dtz)
-    return line
-
-
-def _time_field(f: dict, kind: str, tz: ZoneInfo) -> tuple[str, str]:
-    """kind = 'out' (departure) or 'in' (arrival). Returns (label, value)."""
+def _time_field(f: dict, kind: str, tz: ZoneInfo) -> tuple[str, str, str, str]:
+    """kind = 'out' (departure) or 'in' (arrival).
+    Returns (label, local time, local date, scheduled time if it differs, else "")."""
     alt = "off" if kind == "out" else "on"
     sched = _first(f, f"scheduled_{kind}", f"scheduled_{alt}")
     actual = _first(f, f"actual_{kind}", f"actual_{alt}")
@@ -105,10 +87,9 @@ def _time_field(f: dict, kind: str, tz: ZoneInfo) -> tuple[str, str]:
         label = "Departed" if actual else "Departs"
     else:
         label = "Arrived" if actual else "Arrives"
-    value = hhmm(shown, tz)
-    if sched and shown and abs((shown - sched).total_seconds()) >= 60:
-        value += f" (sched. {hhmm(sched, tz)})"
-    return label, value
+    date = day_text(shown, tz) if shown else ""
+    late = hhmm(sched, tz) if sched and shown and abs((shown - sched).total_seconds()) >= 60 else ""
+    return label, hhmm(shown, tz), date, late
 
 
 def _tz_note(f: dict, home_tz: ZoneInfo, home_name: str) -> str:
@@ -139,8 +120,16 @@ def flight_card(f: dict, home_tz_name: str, now: datetime | None = None) -> str:
         code = escape(ap.get("code_iata") or ap.get("code") or "")
         return f"{code} T{escape(str(terminal))}" if terminal else code
 
-    dep_label, dep_value = _time_field(f, "out", otz)
-    arr_label, arr_value = _time_field(f, "in", dtz)
+    dep = _time_field(f, "out", otz)
+    arr = _time_field(f, "in", dtz)
+    date_w = max(len(dep[2]), len(arr[2]))
+
+    def time_rows(field: tuple[str, str, str, str], ap: dict, terminal: str | None) -> list:
+        label, time, date, sched = field
+        rows = [(label, f"{time}  {date:<{date_w}}  {where(ap, terminal)}".rstrip())]
+        if sched:
+            rows.append(("", f"sched. {sched}"))
+        return rows
 
     sched_out = _first(f, "scheduled_out", "scheduled_off")
     sched_in = _first(f, "scheduled_in", "scheduled_on")
@@ -152,8 +141,8 @@ def flight_card(f: dict, home_tz_name: str, now: datetime | None = None) -> str:
         duration = "—"
 
     rows = [
-        (dep_label, f"{dep_value}  {where(o, f.get('terminal_origin'))}"),
-        (arr_label, f"{arr_value}  {where(d, f.get('terminal_destination'))}"),
+        *time_rows(dep, o, f.get("terminal_origin")),
+        *time_rows(arr, d, f.get("terminal_destination")),
         ("Duration", duration),
         ("Status", status_line(f, dtz)),
     ]
@@ -162,7 +151,6 @@ def flight_card(f: dict, home_tz_name: str, now: datetime | None = None) -> str:
     now = now or datetime.now(timezone.utc)
     parts = [
         f"✈️ <b>{ident}</b>  {o_city} → {d_city}",
-        _date_line(f, otz, dtz),
         f"<pre>{body}</pre>",
         _tz_note(f, home_tz, "Singapore"),
         f"<i>Updated {day_text(now, home_tz)} {hhmm(now, home_tz)} SGT</i>",
