@@ -128,7 +128,7 @@ def flight_card(f: dict, home_tz_name: str, now: datetime | None = None) -> str:
         label, time, date, sched = field
         rows = [(label, f"{time}  {date:<{date_w}}  {where(ap, terminal)}".rstrip())]
         if sched:
-            rows.append(("", f"sched. {sched}"))
+            rows.append(("", f"(sched. {sched})"))
         return rows
 
     sched_out = _first(f, "scheduled_out", "scheduled_off")
