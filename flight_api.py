@@ -1,4 +1,4 @@
-"""Data sources: AeroAPI for flight status, adsb.fi (backup adsb.lol) for live position."""
+"""Flight status from FlightAware AeroAPI."""
 
 import logging
 
@@ -9,10 +9,6 @@ from storage import Storage
 log = logging.getLogger(__name__)
 
 AEROAPI_BASE = "https://aeroapi.flightaware.com/aeroapi"
-POSITION_SOURCES = (
-    "https://opendata.adsb.fi/api/v2/callsign/{cs}",  # includes registration + type
-    "https://api.adsb.lol/v2/callsign/{cs}",          # backup, same format
-)
 
 
 class LimitReached(Exception):
@@ -64,23 +60,3 @@ class AeroApi:
         )
         return data.get("scheduled_arrivals", [])
 
-
-async def live_position(client: httpx.AsyncClient, callsign: str) -> dict | None:
-    """Current position from community ADS-B networks. None = no signal right now."""
-    any_answered = False
-    for url in POSITION_SOURCES:
-        try:
-            r = await client.get(url.format(cs=callsign), timeout=15,
-                                 headers={"User-Agent": "personal-flight-bot"})
-            if r.status_code != 200:
-                continue
-            any_answered = True
-            for ac in r.json().get("ac") or []:
-                if ac.get("lat") is not None and ac.get("lon") is not None:
-                    return ac
-            # Not visible on this network; the other one may have different receivers.
-        except (httpx.HTTPError, ValueError) as e:
-            log.warning("Position source failed (%s): %s", url, e)
-    if any_answered:
-        return None
-    raise DataUnavailable

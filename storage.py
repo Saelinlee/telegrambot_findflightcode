@@ -1,7 +1,7 @@
-"""Bot state in Postgres (Neon): invites, usage limits, cooldowns, flight cache, update IDs.
+"""Bot state in Postgres (Neon): invites, usage limits, flight cache, update IDs.
 
 Serverless instances share nothing in memory, so everything that must survive between
-messages lives here. Limits and cooldowns are single atomic SQL statements, so they
+messages lives here. Limits are single atomic SQL statements, so they
 still hold when two requests arrive at the same moment.
 
 One connection is opened per Telegram update (see `session()`); calls made outside a
@@ -98,26 +98,6 @@ class Storage:
             return row[0] if row else 0
         return (f"Lookups today: {await count(self._day())}/{self.daily_limit}\n"
                 f"AeroAPI calls this month: {await count(self._month())}/{self.monthly_limit}")
-
-    # ---------- cooldowns ----------
-    async def claim_cooldown(self, key: str, seconds: int) -> int:
-        """Start a cooldown if none is running. Returns 0 if allowed now, else seconds left."""
-        row = await self._one(
-            """INSERT INTO cooldowns (key, until) VALUES (%s, now() + make_interval(secs => %s))
-               ON CONFLICT (key) DO UPDATE SET until = EXCLUDED.until
-               WHERE cooldowns.until <= now()
-               RETURNING until""",
-            (key, seconds))
-        if row is not None:
-            return 0
-        left = await self._one(
-            "SELECT GREATEST(0, CEIL(EXTRACT(EPOCH FROM until - now())))::int FROM cooldowns WHERE key = %s",
-            (key,))
-        return max(1, left[0]) if left else 0
-
-    async def release_cooldown(self, key: str) -> None:
-        """Undo a cooldown when the action failed, so the user can retry right away."""
-        await self._one("DELETE FROM cooldowns WHERE key = %s", (key,))
 
     # ---------- flight cache ----------
     async def remember(self, flight: dict) -> None:

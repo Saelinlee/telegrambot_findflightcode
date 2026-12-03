@@ -1,12 +1,12 @@
 # Deployment guide: Vercel + Neon (free, always on)
 
 Telegram sends each message to Vercel (webhook); the bot handles it, replies, and goes idle.
-Invites, usage counts and cooldowns live in Neon (Postgres). Both free plans are enough.
+Invites, usage counts and the flight cache live in Neon (Postgres). Both free plans are enough.
 
 ```
-Telegram ──(secret header)──▶ Vercel  /api/telegram  ──▶ AeroAPI · adsb.fi
+Telegram ──(secret header)──▶ Vercel  /api/telegram  ──▶ AeroAPI
                                      │
-                                     └──▶ Neon Postgres (invites, usage, cooldowns, cache)
+                                     └──▶ Neon Postgres (invites, usage, cache)
 ```
 
 ---
@@ -52,7 +52,7 @@ Create a **Private** repository on GitHub, then run the `git remote add` and `gi
 2. Under **Environment Variables**, add the values from `.env` one by one:
    - `AEROAPI_KEY`, `TELEGRAM_BOT_TOKEN`, `DATABASE_URL`, `INVITE_CODE`, `WEBHOOK_SECRET`
      → tick **Sensitive**, environment **Production only**
-   - The limit settings (`REFRESH_COOLDOWN_SEC`, etc.) can be skipped to use the defaults.
+   - The limit settings (`DAILY_GLOBAL_LOOKUP_LIMIT`, etc.) can be skipped to use the defaults.
 3. Click **Deploy**. When it finishes, open `https://<project>.vercel.app/` and check that it shows `{"ok":true}`.
    (`vercel.json` runs the function in Singapore, `sin1`, next to the Neon database.)
 
@@ -82,7 +82,7 @@ Create a **Private** repository on GitHub, then run the `git remote add` and `gi
 | 4 | Preview URLs | Vercel's default Standard Protection guards preview deployments. **Do not turn protection on for Production**, or Telegram cannot get in. Previews have no secrets, so they reject every request anyway |
 | 5 | Fewer entry points | FastAPI's automatic docs (`/docs`, `/openapi.json`) are off. Only `/` and `/api/telegram` are open |
 | 6 | Limit what Telegram sends | The webhook accepts only `message` and `callback_query` (set by `set-webhook`) |
-| 7 | No double processing or cost spikes | Each update ID is handled once. Daily and monthly limits and the 5-minute cooldown are counted atomically in the database (tested: still exact with 20 requests at once) |
+| 7 | No double processing or cost spikes | Each update ID is handled once. Daily and monthly limits are counted atomically in the database (tested: still exact with 20 requests at once) |
 | 8 | Encrypted database connection | `sslmode=require` in the Neon connection string; the settings check warns if it's missing |
 | 9 | No personal data in logs | Message text is never logged; library logs that would show the bot token are switched off |
 

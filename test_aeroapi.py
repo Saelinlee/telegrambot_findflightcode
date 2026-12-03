@@ -1,5 +1,5 @@
 """
-AeroAPI + adsb.fi test for the flight tracker bot.
+AeroAPI test for the flight tracker bot.
 
 Usage:
     # Easiest: put AEROAPI_KEY in a .env file in the same folder, then run
@@ -135,26 +135,8 @@ def test_search(dest, key):
         print(data)
 
 
-def test_position(ident, aero_flight):
-    print(f"\n=== 3. Position: adsb.fi {ident} ===")
-    status, data = get_json(f"https://opendata.adsb.fi/api/v2/callsign/{ident}")
-    print(f"HTTP {status}")
-    ac = (data.get("ac") or [])
-    if not ac:
-        print("Not airborne / no signal right now (normal if the flight is on the ground).")
-        return
-    a = ac[0]
-    print(f"Lat/Lon : {a.get('lat')}, {a.get('lon')}")
-    print(f"Alt/GS  : {a.get('alt_baro')} ft / {a.get('gs')} kt")
-    print(f"Seen    : {a.get('seen_pos')} s ago")
-    print(f"Reg/Type: {a.get('r')} / {a.get('t')}")
-    if aero_flight:
-        same = (a.get("r") or "").upper() == (aero_flight.get("registration") or "").upper()
-        print(f"Registration matches AeroAPI: {same}")
-
-
 def test_usage(key):
-    print("\n=== 4. Account usage (may lag a few minutes) ===")
+    print("\n=== 3. Account usage (may lag a few minutes) ===")
     status, data = aero("/account/usage", key)
     print(f"HTTP {status}")
     print(json.dumps(data, indent=2)[:800])
@@ -185,7 +167,6 @@ def main():
 
     f = test_flight(ident, key)
     test_search(dest, key)
-    test_position(ident, f)
     test_usage(key)
     print("\nDone. Paste everything above back into the chat.")
 

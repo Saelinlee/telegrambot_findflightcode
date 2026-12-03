@@ -1,7 +1,8 @@
-"""Build the messages the bot sends: status card, candidate buttons, position text."""
+"""Build the messages the bot sends: status card and buttons."""
 
 from datetime import datetime, timezone
 from html import escape
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
@@ -66,6 +67,31 @@ def status_line(f: dict, dest_tz: ZoneInfo) -> str:
     if late >= DELAY_THRESHOLD_MIN:
         return f"Delayed {late} min"
     return "On time"
+
+
+def day_text(dt: datetime, tz: ZoneInfo) -> str:
+    """e.g. "Wed 3 Dec" in the airport's local time."""
+    local = dt.astimezone(tz)
+    return f"{local:%a} {local.day} {local:%b}"
+
+
+def _shown_time(f: dict, kind: str) -> datetime | None:
+    """Best known time: actual, else estimate, else scheduled."""
+    alt = "off" if kind == "out" else "on"
+    return (_first(f, f"actual_{kind}", f"actual_{alt}")
+            or _first(f, f"estimated_{kind}", f"estimated_{alt}")
+            or _first(f, f"scheduled_{kind}", f"scheduled_{alt}"))
+
+
+def _date_line(f: dict, otz: ZoneInfo, dtz: ZoneInfo) -> str:
+    """"📅 Wed 3 Dec", or "📅 Wed 3 Dec → Thu 4 Dec" when it lands on another local date."""
+    dep, arr = _shown_time(f, "out"), _shown_time(f, "in")
+    if not dep:
+        return ""
+    line = "📅 " + day_text(dep, otz)
+    if arr and arr.astimezone(dtz).date() != dep.astimezone(otz).date():
+        line += " → " + day_text(arr, dtz)
+    return line
 
 
 def _time_field(f: dict, kind: str, tz: ZoneInfo) -> tuple[str, str]:
@@ -136,17 +162,24 @@ def flight_card(f: dict, home_tz_name: str, now: datetime | None = None) -> str:
     now = now or datetime.now(timezone.utc)
     parts = [
         f"✈️ <b>{ident}</b>  {o_city} → {d_city}",
+        _date_line(f, otz, dtz),
         f"<pre>{body}</pre>",
         _tz_note(f, home_tz, "Singapore"),
-        f"<i>Updated {hhmm(now, home_tz)} SGT</i>",
+        f"<i>Updated {day_text(now, home_tz)} {hhmm(now, home_tz)} SGT</i>",
     ]
-    return "\n".join(parts)
+    return "\n".join(p for p in parts if p)
 
 
-def card_buttons(fa_flight_id: str) -> InlineKeyboardMarkup:
+def tracker_url(f: dict) -> str:
+    """Flightradar24 page for the flight, addressed by its ICAO callsign (e.g. TGW740)."""
+    callsign = f.get("ident_icao") or f.get("ident") or f["fa_flight_id"].split("-")[0]
+    return f"https://www.flightradar24.com/{quote(callsign.strip().upper(), safe='')}"
+
+
+def card_buttons(f: dict) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([[
-        InlineKeyboardButton("📍 Live location", callback_data=f"p:{fa_flight_id}"),
-        InlineKeyboardButton("🔄 Refresh", callback_data=f"r:{fa_flight_id}"),
+        InlineKeyboardButton("📍 Live location", url=tracker_url(f)),
+        InlineKeyboardButton("🔄 Refresh", callback_data=f"r:{f['fa_flight_id']}"),
     ]])
 
 
@@ -183,17 +216,3 @@ def candidate_buttons(flights: list[dict], home_tz_name: str, limit: int = 8,
         rows.append([InlineKeyboardButton(text, callback_data=f"s:{f['fa_flight_id']}")])
     return InlineKeyboardMarkup(rows)
 
-
-def position_text(f: dict, ac: dict, registration_mismatch: bool) -> str:
-    ident = escape(f.get("ident_iata") or f.get("ident") or "")
-    alt = ac.get("alt_baro")
-    alt_text = "on ground" if alt == "ground" else (f"{int(alt):,} ft" if alt is not None else "alt —")
-    gs = ac.get("gs")
-    speed = f"{int(gs)} kt" if gs is not None else "speed —"
-    seen = ac.get("seen_pos") or ac.get("seen") or 0
-    seen_text = "just now" if seen < 60 else f"{int(seen // 60)} min ago"
-    lines = [f"📍 <b>{ident}</b> · {alt_text} · {speed}", f"Last signal {seen_text}"]
-    if registration_mismatch:
-        lines.append("⚠️ Aircraft registration differs from the flight record — "
-                     "this may be a different aircraft.")
-    return "\n".join(lines)
