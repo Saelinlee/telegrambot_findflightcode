@@ -25,7 +25,7 @@ from telegram.ext import (Application, CallbackQueryHandler, CommandHandler,
 
 import card
 import config
-from flight_api import AeroApi, DataUnavailable, LimitReached
+from flight_api import AeroApi, DataUnavailable, LimitReached, aeroapi_position, live_position
 from parsing import CITY_BY_KEY, destination_query, parse
 from storage import Storage
 
@@ -57,7 +57,8 @@ HELP = (  # /help and messages the bot can't read
     "• add <code>tomorrow</code> for tomorrow\n"
     "• add <code>morning</code>, <code>afternoon</code> or <code>tonight</code> to narrow it down\n\n"
     "Pick a flight to see its status and the return flight to Singapore.\n"
-    "🔄 Refresh counts as a lookup. 📍 Live location opens the flight on Flightradar24.\n"
+    "🔄 Refresh counts as a lookup. 📍 Live location shows the plane on a map: free sources "
+    "first, then FlightAware (counts as a lookup), else a Flightradar24 link.\n"
     "/usage shows today's lookups.\n\n"
     "All times are local to each airport."
 )
@@ -316,6 +317,8 @@ class FlightBot:
                 await self._select(query, fid)
             elif action == "r":
                 await self._refresh(query, chat_id, fid)
+            elif action == "p":
+                await self._position(query, context, chat_id, fid)
             elif action == "c":
                 await self._pick_city(query, fid)
             else:
@@ -368,6 +371,56 @@ class FlightBot:
             return
         await self._edit_card(query, f)
         await query.answer("Updated")
+
+    @staticmethod
+    def _finished(f: dict | None) -> bool:
+        return bool(f and (f.get("cancelled") or card.parse_iso(f.get("actual_on") or f.get("actual_in"))))
+
+    async def _flightaware_position(self, fid: str, f: dict | None) -> tuple[dict | None, dict | None]:
+        """Second option when the free networks don't see the plane (one paid AeroAPI call).
+        Returns (position, flight) with take-off / landing times updated from the same answer."""
+        if self._finished(f) or not await self.storage.try_use_lookup():
+            return None, f
+        try:
+            data = await self.api.flight_position(fid)
+        except (LimitReached, DataUnavailable):
+            return None, f
+        f = {**(f or {}), **{k: data[k] for k in ("actual_off", "actual_on") if data.get(k)}}
+        if self._finished(f):
+            return None, f
+        return aeroapi_position(data.get("last_position")), f
+
+    async def _position(self, query, context: ContextTypes.DEFAULT_TYPE, chat_id: int, fid: str) -> None:
+        """Show the plane on a Telegram map: free ADS-B networks first, then FlightAware,
+        and if neither has a position, a Flightradar24 link."""
+        await query.answer("Looking for the plane…")
+        f = await self._cached(fid, max_age=None)  # flight details from the last lookup
+        callsign = (f or {}).get("ident_icao") or (f or {}).get("ident") or fid.split("-")[0]
+        ac = await live_position(self.client, callsign)
+        if not ac:
+            ac, f = await self._flightaware_position(fid, f)
+        name = (f or {}).get("ident_iata") or callsign
+
+        if ac:
+            await context.bot.send_location(chat_id, latitude=ac["lat"], longitude=ac["lon"])
+            reg_api = ((f or {}).get("registration") or "").replace("-", "").upper()
+            reg_adsb = (ac.get("r") or "").replace("-", "").upper()
+            mismatch = bool(reg_api and reg_adsb and reg_api != reg_adsb)
+            await context.bot.send_message(chat_id, card.position_text(f or {"ident": name}, ac, mismatch),
+                                           parse_mode=ParseMode.HTML)
+            return
+
+        reason = "No tracking source has a position for it right now. Try Flightradar24:"
+        if f:
+            if f.get("cancelled"):
+                reason = "The flight is cancelled."
+            elif card.parse_iso(f.get("actual_on") or f.get("actual_in")):
+                reason = "It has already landed."
+            elif not f.get("actual_off"):
+                reason = "It may not have taken off yet. Tap 🔄 Refresh to check the latest status."
+        await context.bot.send_message(chat_id, f"No live signal for {name} right now.\n{reason}",
+                                       reply_markup=card.tracker_button({**(f or {}), "ident_icao": callsign,
+                                                                         "fa_flight_id": fid}))
 
 
 

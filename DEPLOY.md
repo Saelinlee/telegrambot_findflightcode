@@ -4,7 +4,7 @@ Telegram sends each message to Vercel (webhook); the bot handles it, replies, an
 Invites, usage counts and the flight cache live in Neon (Postgres). Both free plans are enough.
 
 ```
-Telegram ──(secret header)──▶ Vercel  /api/telegram  ──▶ AeroAPI
+Telegram ──(secret header)──▶ Vercel  /api/telegram  ──▶ AeroAPI · adsb.fi · adsb.lol
                                      │
                                      └──▶ Neon Postgres (invites, usage, cache)
 ```

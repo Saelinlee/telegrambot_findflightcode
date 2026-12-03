@@ -1,4 +1,4 @@
-"""Build the messages the bot sends: status card and buttons."""
+"""Build the messages the bot sends: status card, buttons, position text."""
 
 from datetime import datetime, timezone
 from html import escape
@@ -176,9 +176,14 @@ def tracker_url(f: dict) -> str:
     return f"https://www.flightradar24.com/{quote(callsign.strip().upper(), safe='')}"
 
 
+def tracker_button(f: dict) -> InlineKeyboardMarkup:
+    """Last resort when no source has a position: open the flight on Flightradar24."""
+    return InlineKeyboardMarkup([[InlineKeyboardButton("🌐 Open in Flightradar24", url=tracker_url(f))]])
+
+
 def card_buttons(f: dict) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([[
-        InlineKeyboardButton("📍 Live location", url=tracker_url(f)),
+        InlineKeyboardButton("📍 Live location", callback_data=f"p:{f['fa_flight_id']}"),
         InlineKeyboardButton("🔄 Refresh", callback_data=f"r:{f['fa_flight_id']}"),
     ]])
 
@@ -216,3 +221,19 @@ def candidate_buttons(flights: list[dict], home_tz_name: str, limit: int = 8,
         rows.append([InlineKeyboardButton(text, callback_data=f"s:{f['fa_flight_id']}")])
     return InlineKeyboardMarkup(rows)
 
+
+
+def position_text(f: dict, ac: dict, registration_mismatch: bool) -> str:
+    ident = escape(f.get("ident_iata") or f.get("ident") or "")
+    alt = ac.get("alt_baro")
+    alt_text = "on ground" if alt == "ground" else (f"{int(alt):,} ft" if alt is not None else "alt —")
+    gs = ac.get("gs")
+    speed = f"{int(gs)} kt" if gs is not None else "speed —"
+    seen = ac.get("seen_pos") or ac.get("seen") or 0
+    seen_text = "just now" if seen < 60 else f"{int(seen // 60)} min ago"
+    source = f" · {escape(ac['source'])}" if ac.get("source") else ""
+    lines = [f"📍 <b>{ident}</b> · {alt_text} · {speed}", f"Last signal {seen_text}{source}"]
+    if registration_mismatch:
+        lines.append("⚠️ Aircraft registration differs from the flight record — "
+                     "this may be a different aircraft.")
+    return "\n".join(lines)
