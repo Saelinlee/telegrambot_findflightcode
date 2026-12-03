@@ -20,6 +20,39 @@ def parse_iso(iso: str | None) -> datetime | None:
         return None
 
 
+# ICAO airport-code prefix -> ISO 3166 two-letter country code. Longest prefix wins,
+# so e.g. "WBS" (Brunei) beats "WB" (Malaysian Borneo) and "ZK" (North Korea) beats "Z".
+_ICAO_COUNTRY = {
+    "WS": "SG", "WI": "ID", "WA": "ID", "WM": "MY", "WB": "MY", "WBS": "BN",
+    "VT": "TH", "RP": "PH", "VV": "VN", "VD": "KH", "VL": "LA", "VY": "MM",
+    "VH": "HK", "VM": "MO", "RC": "TW", "Z": "CN", "ZK": "KP", "ZM": "MN",
+    "RK": "KR", "RJ": "JP", "RO": "JP",
+    "VO": "IN", "VI": "IN", "VA": "IN", "VE": "IN", "VG": "BD", "VR": "MV",
+    "VC": "LK", "VN": "NP", "Y": "AU", "NZ": "NZ",
+    "OE": "SA", "OM": "AE", "OT": "QA", "LG": "GR", "ED": "DE", "LT": "TR",
+    "EG": "GB", "PH": "US", "K": "US",
+}
+HOME_COUNTRY = "SG"
+
+
+def country_of(airport: dict) -> str:
+    """Two-letter country code from the airport's ICAO code, or "" if unknown."""
+    icao = (airport.get("code_icao") or airport.get("code") or "").upper()
+    if len(icao) != 4:
+        return ""
+    for n in (3, 2, 1):
+        if icao[:n] in _ICAO_COUNTRY:
+            return _ICAO_COUNTRY[icao[:n]]
+    return ""
+
+
+def place_name(airport: dict) -> str:
+    """City for the card title, with the country code outside Singapore: "Coimbatore, IN"."""
+    city = escape(airport.get("city") or airport.get("code_iata") or "?")
+    country = country_of(airport)
+    return f"{city}, {country}" if country and country != HOME_COUNTRY else city
+
+
 def tz_of(airport: dict, fallback: str) -> ZoneInfo:
     try:
         return ZoneInfo(airport.get("timezone") or fallback)
@@ -113,8 +146,7 @@ def flight_card(f: dict, home_tz_name: str, now: datetime | None = None) -> str:
     o, d = f.get("origin") or {}, f.get("destination") or {}
     otz, dtz = tz_of(o, home_tz_name), tz_of(d, home_tz_name)
     ident = escape(f.get("ident_iata") or f.get("ident") or "?")
-    o_city = escape(o.get("city") or o.get("code_iata") or "?")
-    d_city = escape(d.get("city") or d.get("code_iata") or "?")
+    o_city, d_city = place_name(o), place_name(d)
     # Flights back to Singapore get ↩️; the header is otherwise identical, and it survives Refresh.
     icon = "↩️" if d.get("code_iata") == "SIN" else "✈️"
 
